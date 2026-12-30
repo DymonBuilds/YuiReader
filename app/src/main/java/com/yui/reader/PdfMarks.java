@@ -1,0 +1,52 @@
+package com.yui.reader;
+import android.app.*;
+import android.graphics.*;
+import android.view.*;
+import android.widget.*;
+import org.json.*;
+import java.util.*;
+import com.tom_roush.pdfbox.pdmodel.PDDocument;
+import com.tom_roush.pdfbox.text.*;
+import java.io.IOException;
+
+final class PdfMarks extends View {
+ interface ReadHere {void read(int offset);}
+ final Bitmap bitmap; final JSONObject book; final int page; final Runnable save,toggle; final ReadHere readHere; final Paint paint=new Paint(3);
+ final ArrayList<Word> words=new ArrayList<>(); final GestureDetector gestures; float scale=1; int first=-1,last=-1; boolean selecting=false;
+ static class Word {String text; RectF rect; int offset; Word(String t,RectF r,int o){text=t;rect=r;offset=o;}}
+ PdfMarks(Activity a,Bitmap bm,JSONObject b,int p,Runnable save,Runnable toggle,ReadHere readHere,PDDocument pdf){
+  super(a);bitmap=bm;book=b;page=p;this.save=save;this.toggle=toggle;this.readHere=readHere;
+  try{
+   PDFTextStripper stripper=new PDFTextStripper(){
+    int cursor=0;
+    @Override protected void writeString(String text,List<TextPosition> positions)throws IOException{
+     for(TextPosition x:positions){String u=x.getUnicode();if(u==null||u.trim().isEmpty())continue;
+      float w=Math.max(1,x.getPageWidth()),h=Math.max(1,x.getPageHeight());
+      float left=x.getXDirAdj()/w, bottom=x.getYDirAdj()/h;
+      RectF rect=new RectF(left,Math.max(0,bottom-x.getHeightDir()/h),left+x.getWidthDirAdj()/w,Math.min(1,bottom+.003f));
+      words.add(new Word(u,rect,cursor));cursor+=u.length();
+     }
+     super.writeString(text,positions);
+    }
+    @Override protected void writeWordSeparator()throws IOException{cursor++;super.writeWordSeparator();}
+    @Override protected void writeLineSeparator()throws IOException{cursor++;super.writeLineSeparator();}
+   };
+   stripper.setStartPage(page+1);stripper.setEndPage(page+1);stripper.getText(pdf);
+  }catch(Exception ignored){}
+  gestures=new GestureDetector(a,new GestureDetector.SimpleOnGestureListener(){
+   public boolean onDown(android.view.MotionEvent e){return true;}
+   public boolean onSingleTapConfirmed(android.view.MotionEvent e){toggle.run();return true;}
+   public void onLongPress(android.view.MotionEvent e){int idx=nearest(e.getX(),e.getY());if(idx<0){Toast.makeText(a,"No selectable PDF text here",Toast.LENGTH_SHORT).show();return;}first=last=idx;selecting=true;getParent().requestDisallowInterceptTouchEvent(true);invalidate();}
+  });
+ }
+ @Override protected void onMeasure(int w,int h){int width=MeasureSpec.getSize(w);setMeasuredDimension(width,Math.max(1,Math.round((float)width*bitmap.getHeight()/bitmap.getWidth())));}
+ RectF screen(RectF r){return new RectF(r.left*getWidth(),r.top*getHeight(),r.right*getWidth(),r.bottom*getHeight());}
+ int nearest(float x,float y){int best=-1;float distance=Float.MAX_VALUE;for(int i=0;i<words.size();i++){RectF r=screen(words.get(i).rect);float dx=Math.max(0,Math.max(r.left-x,x-r.right)),dy=Math.max(0,Math.max(r.top-y,y-r.bottom));float d=dx*dx+dy*dy;if(d<distance){distance=d;best=i;}}return distance<Math.pow(getResources().getDisplayMetrics().density*32,2)?best:-1;}
+ @Override protected void onDraw(Canvas c){super.onDraw(c);c.drawBitmap(bitmap,null,new RectF(0,0,getWidth(),getHeight()),paint);JSONArray arr=book.optJSONArray("pdfMarks");if(arr!=null)for(int i=0;i<arr.length();i++){JSONObject m=arr.optJSONObject(i);if(m==null||m.optInt("page",-1)!=page)continue;paint.setColor(m.optInt("color",0x66ffcc00));JSONArray rs=m.optJSONArray("rects");if(rs!=null)for(int j=0;j<rs.length();j++){JSONArray q=rs.optJSONArray(j);if(q!=null&&q.length()==4)c.drawRect(screen(new RectF((float)q.optDouble(0),(float)q.optDouble(1),(float)q.optDouble(2),(float)q.optDouble(3))),paint);}}
+ if(first>=0&&last>=0){paint.setColor(0x8859a5ff);for(int i=Math.min(first,last);i<=Math.max(first,last);i++)c.drawRect(screen(words.get(i).rect),paint);}
+ paint.setColor(Color.WHITE);}
+ @Override public boolean onTouchEvent(MotionEvent e){if(selecting){if(e.getActionMasked()==MotionEvent.ACTION_MOVE){int i=nearest(e.getX(),e.getY());if(i>=0){last=i;invalidate();}return true;}if(e.getActionMasked()==MotionEvent.ACTION_UP){selecting=false;getParent().requestDisallowInterceptTouchEvent(false);menu();return true;}if(e.getActionMasked()==MotionEvent.ACTION_CANCEL){selecting=false;first=last=-1;invalidate();return true;}}return gestures.onTouchEvent(e);}
+ void menu(){int a=Math.min(first,last),b=Math.max(first,last);if(a<0)return;StringBuilder quote=new StringBuilder();JSONArray rects=new JSONArray();for(int i=a;i<=b;i++){Word w=words.get(i);quote.append(w.text);try{rects.put(new JSONArray().put((double)w.rect.left).put((double)w.rect.top).put((double)w.rect.right).put((double)w.rect.bottom));}catch(Exception ignored){}}
+ Activity activity=(Activity)getContext();new AlertDialog.Builder(activity).setTitle("PDF selection").setItems(new String[]{"Highlight yellow","Highlight green","Highlight blue","Add note / pin","Read from here (approximate)"},(d,w)->{if(w==4){readHere.read(words.get(a).offset);}else if(w==3){EditText input=new EditText(activity);input.setMinLines(3);new AlertDialog.Builder(activity).setTitle("Page "+(page+1)+" note").setView(input).setPositiveButton("Save",(x,y)->{try{JSONObject n=new JSONObject().put("page",page).put("quote",quote.toString()).put("text",input.getText().toString());JSONArray notes=book.optJSONArray("notes");if(notes==null){notes=new JSONArray();book.put("notes",notes);}notes.put(n);store(rects,quote.toString(),0x667e57c2);save.run();invalidate();}catch(Exception ignored){}}).setNegativeButton("Cancel",null).show();}else{store(rects,quote.toString(),new int[]{0x66ffcf33,0x6666cc77,0x6666aaff}[w]);save.run();invalidate();}}).setOnDismissListener(d->{first=last=-1;invalidate();}).show();}
+ void store(JSONArray rects,String quote,int color){try{JSONArray marks=book.optJSONArray("pdfMarks");if(marks==null){marks=new JSONArray();book.put("pdfMarks",marks);}marks.put(new JSONObject().put("page",page).put("rects",rects).put("quote",quote).put("color",color));}catch(Exception ignored){}}
+}
