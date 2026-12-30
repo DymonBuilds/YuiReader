@@ -1,6 +1,8 @@
 name: Android validation build
 on:
   workflow_dispatch:
+  push:
+    branches: ['upgrade/dev7']
 permissions:
   contents: read
 jobs:
