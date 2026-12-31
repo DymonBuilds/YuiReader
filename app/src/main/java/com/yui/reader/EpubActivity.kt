@@ -8,6 +8,7 @@ import android.widget.*
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 import org.json.JSONObject
 import org.readium.r2.navigator.epub.*
 import org.readium.r2.navigator.preferences.*
