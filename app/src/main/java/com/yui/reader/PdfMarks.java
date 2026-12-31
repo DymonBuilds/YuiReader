@@ -14,6 +14,7 @@ final class PdfMarks extends View {
  interface ReadHere {void read(int offset);}
  final Bitmap bitmap; final JSONObject book; final int page; final Runnable save; final Tap toggle; final ReadHere readHere; final Paint paint=new Paint(3);
  final ArrayList<Word> words=new ArrayList<>(); final GestureDetector gestures; float scale=1; int first=-1,last=-1; boolean selecting=false;
+ int spokenStart=-1,spokenEnd=-1; void setSpoken(int a,int b){spokenStart=a;spokenEnd=b;invalidate();}
  static class Word {String text; RectF rect; int offset; Word(String t,RectF r,int o){text=t;rect=r;offset=o;}}
  PdfMarks(Activity a,Bitmap bm,JSONObject b,int p,Runnable save,Tap toggle,ReadHere readHere,PDDocument pdf){
   super(a);bitmap=bm;book=b;page=p;this.save=save;this.toggle=toggle;this.readHere=readHere;
@@ -45,6 +46,7 @@ final class PdfMarks extends View {
  RectF screen(RectF r){return new RectF(r.left*getWidth(),r.top*getHeight(),r.right*getWidth(),r.bottom*getHeight());}
  int nearest(float x,float y){int best=-1;float distance=Float.MAX_VALUE;for(int i=0;i<words.size();i++){RectF r=screen(words.get(i).rect);float dx=Math.max(0,Math.max(r.left-x,x-r.right)),dy=Math.max(0,Math.max(r.top-y,y-r.bottom));float d=dx*dx+dy*dy;if(d<distance){distance=d;best=i;}}return distance<Math.pow(getResources().getDisplayMetrics().density*32,2)?best:-1;}
  @Override protected void onDraw(Canvas c){super.onDraw(c);c.drawBitmap(bitmap,null,new RectF(0,0,getWidth(),getHeight()),paint);JSONArray arr=book.optJSONArray("pdfMarks");if(arr!=null)for(int i=0;i<arr.length();i++){JSONObject m=arr.optJSONObject(i);if(m==null||m.optInt("page",-1)!=page)continue;paint.setColor(m.optInt("color",0x66ffcc00));JSONArray rs=m.optJSONArray("rects");if(rs!=null)for(int j=0;j<rs.length();j++){JSONArray q=rs.optJSONArray(j);if(q!=null&&q.length()==4)c.drawRect(screen(new RectF((float)q.optDouble(0),(float)q.optDouble(1),(float)q.optDouble(2),(float)q.optDouble(3))),paint);}}
+ if(spokenStart>=0&&spokenEnd>spokenStart){paint.setColor(0x8864D8CF);for(Word w:words)if(w.offset<spokenEnd&&w.offset+w.text.length()>spokenStart)c.drawRect(screen(w.rect),paint);}
  if(first>=0&&last>=0){paint.setColor(0x8859a5ff);for(int i=Math.min(first,last);i<=Math.max(first,last);i++)c.drawRect(screen(words.get(i).rect),paint);}
  paint.setColor(Color.WHITE);}
  @Override public boolean onTouchEvent(MotionEvent e){if(selecting){if(e.getActionMasked()==MotionEvent.ACTION_MOVE){int i=nearest(e.getX(),e.getY());if(i>=0){last=i;invalidate();}return true;}if(e.getActionMasked()==MotionEvent.ACTION_UP){selecting=false;getParent().requestDisallowInterceptTouchEvent(false);menu();return true;}if(e.getActionMasked()==MotionEvent.ACTION_CANCEL){selecting=false;first=last=-1;invalidate();return true;}}return gestures.onTouchEvent(e);}
