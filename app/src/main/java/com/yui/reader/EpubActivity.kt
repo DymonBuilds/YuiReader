@@ -11,6 +11,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import org.json.JSONObject
 import org.readium.r2.navigator.epub.*
+import org.readium.r2.navigator.input.InputListener
+import org.readium.r2.navigator.input.TapEvent
 import org.readium.r2.navigator.preferences.*
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.DelicateReadiumApi
@@ -46,7 +48,7 @@ class EpubActivity : FragmentActivity() {
         button(bar,"Library"){finish()}
         button(bar,"Contents"){contents()}
         button(bar,"Aa"){appearance()}
-        button(bar,"Text / voice"){setResult(RESULT_OK);finish()}
+        button(bar,"Text / voice"){returnToText()}
         root.addView(bar)
         val frame = FrameLayout(this).apply { id = containerId }
         root.addView(frame, LinearLayout.LayoutParams(-1,0,1f))
@@ -73,6 +75,7 @@ class EpubActivity : FragmentActivity() {
                 supportFragmentManager.beginTransaction().replace(containerId,EpubNavigatorFragment::class.java,Bundle()).commitNow()
                 val n=supportFragmentManager.findFragmentById(containerId) as EpubNavigatorFragment
                 navigator=n
+                n.addInputListener(object:InputListener { override fun onTap(event:TapEvent):Boolean { val width=n.view?.width ?: 0; if(width<=0)return false; val x=event.point.x/width; if(x<0.28f)n.goBackward(false) else if(x>0.72f)n.goForward(false) else {val visible=bar.visibility!=View.VISIBLE;bar.visibility=if(visible)View.VISIBLE else View.GONE;nav.visibility=bar.visibility;status.visibility=bar.visibility};return true } })
                 n.currentLocator.collect { loc ->
                     prefs.edit().putString(key,loc.toJSON().toString()).apply()
                     val progress=loc.locations.totalProgression
@@ -80,9 +83,10 @@ class EpubActivity : FragmentActivity() {
                     if(progress!=null) prefs.edit().putFloat(key+":progress",progress.toFloat()).apply()
                 }
             } catch(e: kotlinx.coroutines.CancellationException){throw e}
-            catch(e: Exception){status.text="Cannot open formatted EPUB";AlertDialog.Builder(this@EpubActivity).setMessage(e.message ?: "EPUB error").setPositiveButton("Text mode"){_,_->setResult(RESULT_OK);finish()}.setNegativeButton("Library"){_,_->finish()}.show()}
+            catch(e: Exception){status.text="Cannot open formatted EPUB";AlertDialog.Builder(this@EpubActivity).setMessage(e.message ?: "EPUB error").setPositiveButton("Text mode"){_,_->returnToText()}.setNegativeButton("Library"){_,_->finish()}.show()}
         }
     }
+    private fun returnToText(){val loc=navigator?.currentLocator?.value;setResult(RESULT_OK,Intent().putExtra("file",key).putExtra("href",loc?.href?.toString() ?: "").putExtra("resourceProgress",loc?.locations?.progression ?: 0.0));finish()}
     private fun loadLocator(k:String):Locator?=try{prefs.getString(k,null)?.let{Locator.fromJSON(JSONObject(it))}}catch(e:Exception){null}
     private fun contents(){
         val pub=publication ?: return
