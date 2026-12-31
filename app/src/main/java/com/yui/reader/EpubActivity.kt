@@ -17,6 +17,7 @@ import org.readium.r2.navigator.preferences.*
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.DelicateReadiumApi
 import org.readium.r2.shared.publication.*
+import org.readium.r2.shared.publication.services.cover
 import org.readium.r2.shared.util.asset.AssetRetriever
 import org.readium.r2.shared.util.http.DefaultHttpClient
 import org.readium.r2.shared.util.getOrElse
@@ -41,24 +42,26 @@ class EpubActivity : FragmentActivity() {
         if (!key.matches(Regex("[a-zA-Z0-9._-]+")) || key == "." || key == "..") { finish(); return }
         prefs = getSharedPreferences("epub_locations", MODE_PRIVATE)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xff142936.toInt()) }
-        val bar = LinearLayout(this)
-        fun button(parent: LinearLayout, label: String, action: () -> Unit) {
-            parent.addView(Button(this).apply { text = label; isAllCaps = false; setOnClickListener { action() } }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        val heading=TextView(this).apply { text=intent.getStringExtra("title") ?: "EPUB";textSize=24f;setTextColor(0xff9be0cf.toInt());setPadding(dp(12),dp(8),dp(12),0);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END };root.addView(heading)
+        val bar = LinearLayout(this).apply{gravity=android.view.Gravity.CENTER_VERTICAL}
+        fun icon(parent:LinearLayout,res:Int,label:String,primary:Boolean=false,action:()->Unit){
+            val b=ImageButton(this).apply{setImageResource(res);contentDescription=label;setColorFilter(if(primary)0xff142936.toInt() else 0xff9be0cf.toInt());setPadding(dp(12),dp(12),dp(12),dp(12));background=android.graphics.drawable.GradientDrawable().apply{setColor(if(primary)0xff9be0cf.toInt() else android.graphics.Color.TRANSPARENT);cornerRadius=dp(24).toFloat()};setOnClickListener{action()}}
+            parent.addView(b,LinearLayout.LayoutParams(dp(48),dp(48)))
         }
-        button(bar,"Library"){finish()}
-        button(bar,"Contents"){contents()}
-        button(bar,"Aa"){appearance()}
-        button(bar,"Text / voice"){returnToText()}
+        icon(bar,android.R.drawable.ic_menu_revert,"Library"){finish()}
+        bar.addView(View(this),LinearLayout.LayoutParams(0,1,1f))
+        icon(bar,android.R.drawable.ic_menu_agenda,"Contents"){contents()}
+        icon(bar,android.R.drawable.ic_menu_save,"Bookmark"){navigator?.currentLocator?.value?.let{prefs.edit().putString(key+":bookmark",it.toJSON().toString()).apply();Toast.makeText(this,"Bookmark saved",Toast.LENGTH_SHORT).show()}}
+        icon(bar,android.R.drawable.ic_menu_more,"More"){AlertDialog.Builder(this).setItems(arrayOf("Appearance","Contents","Go to bookmark","Text / voice")){_,i->when(i){0->appearance();1->contents();2->loadLocator(key+":bookmark")?.let{navigator?.go(it)};3->returnToText()}}.show()}
         root.addView(bar)
         val frame = FrameLayout(this).apply { id = containerId }
         root.addView(frame, LinearLayout.LayoutParams(-1,0,1f))
         status = TextView(this).apply { text = "Opening EPUB…"; setTextColor(0xff9be0cf.toInt()); gravity = android.view.Gravity.CENTER }
         root.addView(status)
-        val nav=LinearLayout(this)
-        button(nav,"Previous"){navigator?.goBackward(false)}
-        button(nav,"Bookmark"){navigator?.currentLocator?.value?.let { prefs.edit().putString(key+":bookmark",it.toJSON().toString()).apply(); Toast.makeText(this,"Bookmark saved",Toast.LENGTH_SHORT).show() }}
-        button(nav,"Go to bookmark"){val loc=loadLocator(key+":bookmark"); if(loc!=null) navigator?.go(loc)}
-        button(nav,"Next"){navigator?.goForward(false)}
+        val nav=LinearLayout(this).apply{gravity=android.view.Gravity.CENTER}
+        icon(nav,android.R.drawable.ic_media_previous,"Previous page"){navigator?.goBackward(false)}
+        icon(nav,android.R.drawable.ic_media_play,"Text / voice",true){returnToText()}
+        icon(nav,android.R.drawable.ic_media_next,"Next page"){navigator?.goForward(false)}
         root.addView(nav)
         setContentView(root)
         preferences = EpubPreferences(fontSize=prefs.getFloat("size",1f).toDouble(), pageMargins=prefs.getFloat("margins",1f).toDouble(), lineHeight=prefs.getFloat("line",1.5f).toDouble(), publisherStyles=prefs.getBoolean("publisher",true), columnCount=if(prefs.getBoolean("two",false)) ColumnCount.TWO else ColumnCount.ONE, scroll=prefs.getBoolean("scroll",false), theme=if(prefs.getBoolean("dark",false)) Theme.DARK else Theme.LIGHT)
@@ -69,18 +72,19 @@ class EpubActivity : FragmentActivity() {
                 val asset = retriever.retrieve(File(filesDir,key)).getOrElse { error(it.message) }
                 val pub = PublicationOpener(DefaultPublicationParser(this@EpubActivity,http,retriever,null)).open(asset,allowUserInteraction=false).getOrElse { error(it.message) }
                 publication = pub
+                try { val cover=pub.cover(); if(cover!=null){File(cacheDir,"cover-"+key+".png").outputStream().use{cover.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)}} }catch(e:Exception){android.util.Log.w("YuiReader","Cover extraction failed",e)}
                 if(isFinishing) return@launch
                 val factory = EpubNavigatorFactory(pub)
                 supportFragmentManager.fragmentFactory=factory.createFragmentFactory(initialLocator=loadLocator(key),initialPreferences=preferences)
                 supportFragmentManager.beginTransaction().replace(containerId,EpubNavigatorFragment::class.java,Bundle()).commitNow()
                 val n=supportFragmentManager.findFragmentById(containerId) as EpubNavigatorFragment
                 navigator=n
-                n.addInputListener(object:InputListener { override fun onTap(event:TapEvent):Boolean { val width=n.view?.width ?: 0; if(width<=0)return false; val x=event.point.x/width; if(x<0.28f)n.goBackward(false) else if(x>0.72f)n.goForward(false) else {val visible=bar.visibility!=View.VISIBLE;bar.visibility=if(visible)View.VISIBLE else View.GONE;nav.visibility=bar.visibility;status.visibility=bar.visibility};return true } })
+                n.addInputListener(object:InputListener { override fun onTap(event:TapEvent):Boolean { val width=n.view?.width ?: 0; if(width<=0)return false; val x=event.point.x/width; if(x<0.28f)n.goBackward(false) else if(x>0.72f)n.goForward(false) else {val visible=bar.visibility!=View.VISIBLE;bar.visibility=if(visible)View.VISIBLE else View.GONE;nav.visibility=bar.visibility;status.visibility=bar.visibility;heading.visibility=bar.visibility};return true } })
                 n.currentLocator.collect { loc ->
                     prefs.edit().putString(key,loc.toJSON().toString()).apply()
                     val progress=loc.locations.totalProgression
                     status.text=(loc.title ?: "Reading") + (progress?.let { " · ${(it*100).toInt()}%" } ?: "")
-                    if(progress!=null) prefs.edit().putFloat(key+":progress",progress.toFloat()).apply()
+                    if(progress!=null) prefs.edit().putFloat(key+":progress",progress.toFloat()).putString(key+":chapter",loc.title ?: "Reading").apply()
                 }
             } catch(e: kotlinx.coroutines.CancellationException){throw e}
             catch(e: Exception){status.text="Cannot open formatted EPUB";AlertDialog.Builder(this@EpubActivity).setMessage(e.message ?: "EPUB error").setPositiveButton("Text mode"){_,_->returnToText()}.setNegativeButton("Library"){_,_->finish()}.show()}
