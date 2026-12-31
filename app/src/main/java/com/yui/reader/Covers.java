@@ -24,6 +24,7 @@ final class Covers {
      for(int i=0;i<meta.getLength();i++){Element e=(Element)meta.item(i);if(e.getAttribute("name").equals("cover"))id=e.getAttribute("content");}
      NodeList items=d.getElementsByTagNameNS("*","item");String href="";
      for(int i=0;i<items.getLength();i++){Element e=(Element)items.item(i);if(e.getAttribute("properties").contains("cover-image")||(!id.isEmpty()&&e.getAttribute("id").equals(id))){href=e.getAttribute("href");break;}}
+     if(href.isEmpty()){for(int i=0;i<items.getLength();i++){Element e=(Element)items.item(i);String h=e.getAttribute("href");if(e.getAttribute("media-type").startsWith("image/")&&h.toLowerCase(java.util.Locale.ROOT).contains("cover")){href=h;break;}}}
      if(!href.isEmpty()){String path=new java.net.URI(null,null,"/"+opf,null).resolve(href).normalize().getPath().substring(1);ZipEntry e=z.getEntry(path);
       if(e!=null){BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;try(InputStream in=z.getInputStream(e)){BitmapFactory.decodeStream(in,null,o);}o.inSampleSize=1;while(Math.max(o.outWidth,o.outHeight)/o.inSampleSize>1000)o.inSampleSize*=2;o.inJustDecodeBounds=false;try(InputStream in=z.getInputStream(e)){b=BitmapFactory.decodeStream(in,null,o);}}
      }
@@ -33,5 +34,5 @@ final class Covers {
   }catch(Exception ex){return null;}
   return b;
  }
- static Document parse(ZipFile z,String path)throws Exception{DocumentBuilderFactory f=DocumentBuilderFactory.newInstance();f.setNamespaceAware(true);f.setFeature("http://apache.org/xml/features/disallow-doctype-decl",true);try(InputStream in=z.getInputStream(z.getEntry(path))){return f.newDocumentBuilder().parse(in);}}
+ static Document parse(ZipFile z,String path)throws Exception{ZipEntry e=z.getEntry(path);if(e==null)throw new IOException("Missing "+path);try(InputStream in=z.getInputStream(e)){return SafeXml.parse(in);}}
 }
