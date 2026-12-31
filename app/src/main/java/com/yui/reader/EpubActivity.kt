@@ -25,6 +25,7 @@ import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.DelicateReadiumApi
 import org.readium.r2.shared.publication.*
 import org.readium.r2.shared.publication.services.cover
+import org.readium.r2.shared.publication.services.locateProgression
 import org.readium.r2.shared.util.asset.AssetRetriever
 import org.readium.r2.shared.util.http.DefaultHttpClient
 import org.readium.r2.shared.util.getOrElse
@@ -148,7 +149,7 @@ class EpubActivity : FragmentActivity() {
             try{
                 val factory=AndroidTtsNavigatorFactory(application,pub) ?: error("No readable text")
                 val settings=getSharedPreferences("MainActivity",MODE_PRIVATE)
-                val t=factory.createNavigator(object:TtsNavigator.Listener{override fun onStopRequested(){runOnUiThread{stopSpeech()}}},initialLocator=visual.firstVisibleElementLocator(),initialPreferences=AndroidTtsPreferences(speed=settings.getFloat("speed",1f),pitch=settings.getFloat("pitch",1f))).getOrElse{error(it.message)}
+                val t=factory.createNavigator(object:TtsNavigator.Listener{override fun onStopRequested(){runOnUiThread{stopSpeech()}}},initialLocator=visual.firstVisibleElementLocator(),initialPreferences=AndroidTtsPreferences(speed=settings.getFloat("speed",1f).toDouble(),pitch=settings.getFloat("pitch",1f).toDouble())).getOrElse{error(it.message)}
                 speech=t
                 playbackJob=lifecycleScope.launch{t.playback.collect{p->playButton?.setImageResource(if(p.playWhenReady)android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play);if(p.state is TtsNavigator.State.Ended || p.state is TtsNavigator.State.Failure){stopSpeech()}}}
                 t.play()
