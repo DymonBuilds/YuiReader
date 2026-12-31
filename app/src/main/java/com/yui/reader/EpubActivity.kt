@@ -1,0 +1,113 @@
+package com.yui.reader
+
+import android.app.AlertDialog
+import android.content.Intent
+import android.os.Bundle
+import android.view.View
+import android.widget.*
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import org.readium.r2.navigator.epub.*
+import org.readium.r2.navigator.preferences.*
+import org.readium.r2.shared.ExperimentalReadiumApi
+import org.readium.r2.shared.DelicateReadiumApi
+import org.readium.r2.shared.publication.*
+import org.readium.r2.shared.util.asset.AssetRetriever
+import org.readium.r2.shared.util.http.DefaultHttpClient
+import org.readium.r2.shared.util.getOrElse
+import org.readium.r2.streamer.PublicationOpener
+import org.readium.r2.streamer.parser.DefaultPublicationParser
+import java.io.File
+
+@OptIn(ExperimentalReadiumApi::class, DelicateReadiumApi::class)
+class EpubActivity : FragmentActivity() {
+    private var publication: Publication? = null
+    private var navigator: EpubNavigatorFragment? = null
+    private lateinit var prefs: android.content.SharedPreferences
+    private lateinit var key: String
+    private lateinit var status: TextView
+    private var preferences = EpubPreferences()
+    private val containerId = 0x710020
+    private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
+    override fun onCreate(savedInstanceState: Bundle?) {
+        supportFragmentManager.fragmentFactory = EpubNavigatorFragment.createDummyFactory()
+        super.onCreate(null)
+        key = intent.getStringExtra("file") ?: ""
+        if (!key.matches(Regex("[a-zA-Z0-9._-]+")) || key == "." || key == "..") { finish(); return }
+        prefs = getSharedPreferences("epub_locations", MODE_PRIVATE)
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xff142936.toInt()) }
+        val bar = LinearLayout(this)
+        fun button(parent: LinearLayout, label: String, action: () -> Unit) {
+            parent.addView(Button(this).apply { text = label; isAllCaps = false; setOnClickListener { action() } }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        }
+        button(bar,"Library"){finish()}
+        button(bar,"Contents"){contents()}
+        button(bar,"Aa"){appearance()}
+        button(bar,"Text / voice"){setResult(RESULT_OK);finish()}
+        root.addView(bar)
+        val frame = FrameLayout(this).apply { id = containerId }
+        root.addView(frame, LinearLayout.LayoutParams(-1,0,1f))
+        status = TextView(this).apply { text = "Opening EPUB…"; setTextColor(0xff9be0cf.toInt()); gravity = android.view.Gravity.CENTER }
+        root.addView(status)
+        val nav=LinearLayout(this)
+        button(nav,"Previous"){navigator?.goBackward(false)}
+        button(nav,"Bookmark"){navigator?.currentLocator?.value?.let { prefs.edit().putString(key+":bookmark",it.toJSON().toString()).apply(); Toast.makeText(this,"Bookmark saved",Toast.LENGTH_SHORT).show() }}
+        button(nav,"Go to bookmark"){val loc=loadLocator(key+":bookmark"); if(loc!=null) navigator?.go(loc)}
+        button(nav,"Next"){navigator?.goForward(false)}
+        root.addView(nav)
+        setContentView(root)
+        preferences = EpubPreferences(fontSize=prefs.getFloat("size",1f).toDouble(), pageMargins=prefs.getFloat("margins",1f).toDouble(), lineHeight=prefs.getFloat("line",1.5f).toDouble(), publisherStyles=prefs.getBoolean("publisher",true), columnCount=if(prefs.getBoolean("two",false)) ColumnCount.TWO else ColumnCount.ONE, scroll=prefs.getBoolean("scroll",false), theme=if(prefs.getBoolean("dark",false)) Theme.DARK else Theme.LIGHT)
+        lifecycleScope.launch {
+            try {
+                val http = DefaultHttpClient()
+                val retriever = AssetRetriever(contentResolver,http)
+                val asset = retriever.retrieve(File(filesDir,key)).getOrElse { error(it.message) }
+                val pub = PublicationOpener(DefaultPublicationParser(this@EpubActivity,http,retriever,null)).open(asset,allowUserInteraction=false).getOrElse { error(it.message) }
+                publication = pub
+                if(isFinishing) return@launch
+                val factory = EpubNavigatorFactory(pub)
+                supportFragmentManager.fragmentFactory=factory.createFragmentFactory(initialLocator=loadLocator(key),initialPreferences=preferences)
+                supportFragmentManager.beginTransaction().replace(containerId,EpubNavigatorFragment::class.java,Bundle()).commitNow()
+                val n=supportFragmentManager.findFragmentById(containerId) as EpubNavigatorFragment
+                navigator=n
+                n.currentLocator.collect { loc ->
+                    prefs.edit().putString(key,loc.toJSON().toString()).apply()
+                    val progress=loc.locations.totalProgression
+                    status.text=(loc.title ?: "Reading") + (progress?.let { " · ${(it*100).toInt()}%" } ?: "")
+                    if(progress!=null) prefs.edit().putFloat(key+":progress",progress.toFloat()).apply()
+                }
+            } catch(e: kotlinx.coroutines.CancellationException){throw e}
+            catch(e: Exception){status.text="Cannot open formatted EPUB";AlertDialog.Builder(this@EpubActivity).setMessage(e.message ?: "EPUB error").setPositiveButton("Text mode"){_,_->setResult(RESULT_OK);finish()}.setNegativeButton("Library"){_,_->finish()}.show()}
+        }
+    }
+    private fun loadLocator(k:String):Locator?=try{prefs.getString(k,null)?.let{Locator.fromJSON(JSONObject(it))}}catch(e:Exception){null}
+    private fun contents(){
+        val pub=publication ?: return
+        val entries=mutableListOf<Pair<String,Link>>()
+        fun append(links:List<Link>,depth:Int){links.forEach{entries.add(("  ".repeat(depth)+(it.title ?: it.href.toString())) to it);append(it.children,depth+1)}}
+        append(pub.tableOfContents.ifEmpty{pub.readingOrder},0)
+        AlertDialog.Builder(this).setTitle("Contents").setItems(entries.map{it.first}.toTypedArray()){_,i->pub.locatorFromLink(entries[i].second)?.let{navigator?.go(it)}}.show()
+    }
+    private fun appearance(){
+        val choices=arrayOf("Font size +","Font size −","Wider margins","Narrower margins","More line spacing","Less line spacing","Toggle publisher styles","Toggle two pages","Toggle vertical scroll","Toggle dark pages")
+        AlertDialog.Builder(this).setTitle("EPUB appearance").setItems(choices){_,i->
+            preferences=when(i){
+                0->preferences.copy(fontSize=((preferences.fontSize?:1.0)+0.1).coerceAtMost(3.0),publisherStyles=false)
+                1->preferences.copy(fontSize=((preferences.fontSize?:1.0)-0.1).coerceAtLeast(0.5),publisherStyles=false)
+                2->preferences.copy(pageMargins=((preferences.pageMargins?:1.0)+0.2).coerceAtMost(3.0),publisherStyles=false)
+                3->preferences.copy(pageMargins=((preferences.pageMargins?:1.0)-0.2).coerceAtLeast(0.2),publisherStyles=false)
+                4->preferences.copy(lineHeight=((preferences.lineHeight?:1.5)+0.1).coerceAtMost(2.5),publisherStyles=false)
+                5->preferences.copy(lineHeight=((preferences.lineHeight?:1.5)-0.1).coerceAtLeast(1.0),publisherStyles=false)
+                6->preferences.copy(publisherStyles=preferences.publisherStyles!=true)
+                7->preferences.copy(columnCount=if(preferences.columnCount==ColumnCount.TWO) ColumnCount.ONE else ColumnCount.TWO,scroll=false)
+                8->preferences.copy(scroll=preferences.scroll!=true)
+                else->preferences.copy(theme=if(preferences.theme==Theme.DARK) Theme.LIGHT else Theme.DARK)
+            }
+            navigator?.submitPreferences(preferences)
+            prefs.edit().putFloat("size",(preferences.fontSize?:1.0).toFloat()).putFloat("margins",(preferences.pageMargins?:1.0).toFloat()).putFloat("line",(preferences.lineHeight?:1.5).toFloat()).putBoolean("publisher",preferences.publisherStyles==true).putBoolean("two",preferences.columnCount==ColumnCount.TWO).putBoolean("scroll",preferences.scroll==true).putBoolean("dark",preferences.theme==Theme.DARK).apply()
+        }.show()
+    }
+    override fun onDestroy(){super.onDestroy();publication?.close()}
+}
